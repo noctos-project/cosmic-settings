@@ -232,7 +232,15 @@ impl page::Page<crate::pages::Message> for Page {
                                         break;
                                     }
                                 }
-                                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                                // This thread outlives the async runtime when the
+                                // application ends. A runtime timer polled after
+                                // that panics, which aborts the process in release
+                                // builds, so leave once nobody listens and sleep
+                                // without the runtime (the thread is this loop's own).
+                                if tx.is_closed() {
+                                    break;
+                                }
+                                std::thread::sleep(std::time::Duration::from_secs(1));
                             }
                         });
                     });
@@ -285,7 +293,15 @@ impl page::Page<crate::pages::Message> for Page {
                                         break;
                                     }
                                 }
-                                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                                // This thread outlives the async runtime when the
+                                // application ends. A runtime timer polled after
+                                // that panics, which aborts the process in release
+                                // builds, so leave once nobody listens and sleep
+                                // without the runtime (the thread is this loop's own).
+                                if tx.is_closed() {
+                                    break;
+                                }
+                                std::thread::sleep(std::time::Duration::from_secs(1));
                             }
                         });
                     });
