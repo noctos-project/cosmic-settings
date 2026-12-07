@@ -82,6 +82,7 @@ timedate1-zbus = { git = "https://github.com/pop-os/dbus-settings-bindings", opt
 tokio = { workspace = true, features = ["fs", "io-util", "process", "sync"] }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+udev = { version = "0.9.3", optional = true }
 upower-zbus = { git = "https://github.com/pop-os/dbus-settings-bindings", optional = true }
 cosmic-bluez-zbus = { git = "https://github.com/pop-os/dbus-settings-bindings", optional = true }
 url = "2.5.8"
@@ -118,11 +119,6 @@ features = ["fluent-system", "desktop-requester"]
 [dependencies.locales-rs]
 git = "https://github.com/AerynOS/locales-rs"
 optional = true
-
-# NoctOS: udev (the Displays page's hot-plug listener, the Input page) only
-# where it exists. illumos and Solaris have none.
-[target.'cfg(not(any(target_os = "illumos", target_os = "solaris")))'.dependencies]
-udev = { version = "0.9.3", optional = true }
 
 [features]
 default = ["a11y", "avif", "linux", "single-instance", "wgpu", "systemd"]

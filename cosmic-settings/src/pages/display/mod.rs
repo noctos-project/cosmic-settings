@@ -309,17 +309,9 @@ impl page::Page<crate::pages::Message> for Page {
         let (hotplug_cancel_tx, hotplug_cancel_rx) = oneshot::channel::<()>();
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
 
-        // Without udev (illumos, Solaris) there is no hot-plug listener: the
-        // display list is read when the page is entered and after a change
-        // made here, not when a display is plugged in or removed.
-        #[cfg(any(target_os = "illumos", target_os = "solaris"))]
-        drop((tx, hotplug_cancel_rx));
-
         // Spawn a background thread for asynchronously polling a udev monitor for DRM
         // hotplug events. As udev is not thread-safe, it needs its own dedicated thread.
-        #[cfg(not(any(target_os = "illumos", target_os = "solaris")))]
         let tokio_handle = tokio::runtime::Handle::current();
-        #[cfg(not(any(target_os = "illumos", target_os = "solaris")))]
         std::thread::spawn(move || {
             tokio_handle.block_on(async move {
                 let Ok(builder) = udev::MonitorBuilder::new() else {
