@@ -201,15 +201,113 @@ impl Info {
             info.graphics = Self::wgpu_graphics().await;
         }
 
+        // Systems without Linux's /proc and /sys files, or where sysinfo has
+        // no backend, leave some of the above empty.
+        if info.device_name.is_empty()
+            || info.hardware_model.is_empty()
+            || info.kernel_version.is_empty()
+        {
+            info.fill_from_hostname1().await;
+        }
+
+        #[cfg(any(target_os = "illumos", target_os = "solaris"))]
+        info.fill_from_illumos();
+
         info
+    }
+
+    /// What `org.freedesktop.hostname1` knows about the machine, for the
+    /// fields that are still empty.
+    async fn fill_from_hostname1(&mut self) {
+        let Ok(connection) = zbus::Connection::system().await else {
+            return;
+        };
+        let Ok(hostname1) = hostname1_zbus::Hostname1Proxy::new(&connection).await else {
+            return;
+        };
+
+        if self.device_name.is_empty() {
+            self.device_name = hostname1.hostname().await.unwrap_or_default();
+        }
+
+        if self.hardware_model.is_empty() {
+            let vendor = hostname1.hardware_vendor().await.unwrap_or_default();
+            let model = hostname1.hardware_model().await.unwrap_or_default();
+            // As above: the model without a repeated vendor name.
+            let model = model
+                .strip_prefix(&vendor)
+                .map_or(model.as_str(), str::trim)
+                .to_string();
+            self.hardware_model = [vendor, model]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
+
+        if self.kernel_version.is_empty() {
+            self.kernel_version = hostname1.kernel_release().await.unwrap_or_default();
+            // illumos's release is always "5.11"; the version names the build.
+            #[cfg(any(target_os = "illumos", target_os = "solaris"))]
+            if let Ok(version) = hostname1.kernel_version().await
+                && !version.is_empty()
+            {
+                self.kernel_version = format!("{} {version}", self.kernel_version)
+                    .trim()
+                    .to_string();
+            }
+        }
+    }
+
+    /// Processor, memory and disk capacity from illumos's own tools; sysinfo
+    /// has no backend for illumos.
+    #[cfg(any(target_os = "illumos", target_os = "solaris"))]
+    fn fill_from_illumos(&mut self) {
+        fn output(program: &str, args: &[&str]) -> Option<String> {
+            let out = Command::new(program).args(args).output().ok()?;
+            out.status
+                .success()
+                .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        }
+
+        if self.processor.is_empty() {
+            // "cpu_info:0:cpu_info0:brand<TAB>13th Gen Intel(r) Core(tm) i7-13700K"
+            if let Some(brand) = output("/usr/bin/kstat", &["-p", "cpu_info:0::brand"])
+                .as_deref()
+                .and_then(|out| out.lines().next())
+                .and_then(|line| line.split_once('\t'))
+                .map(|(_, brand)| brand.trim().to_string())
+            {
+                self.processor = brand;
+            }
+        }
+
+        // Memory in megabytes.
+        if let Some(megabytes) = output("/usr/sbin/prtconf", &["-m"])
+            .and_then(|out| out.trim().parse::<u64>().ok())
+        {
+            self.memory = format_size(megabytes * 1024 * 1024);
+        }
+
+        // The size in bytes of every storage pool, one per line.
+        if let Some(sizes) = output("/usr/sbin/zpool", &["list", "-Hp", "-o", "size"]) {
+            let total: u64 = sizes
+                .lines()
+                .filter_map(|line| line.trim().parse::<u64>().ok())
+                .sum();
+            if total > 0 {
+                self.disk_capacity = format_size(total);
+            }
+        }
     }
 }
 
 fn architecture() -> String {
     read_to_string("/proc/sys/kernel/arch")
-        .unwrap_or_default()
-        .trim()
-        .to_string()
+        .map(|arch| arch.trim().to_string())
+        .filter(|arch| !arch.is_empty())
+        // No such file outside Linux: what this program was built for.
+        .unwrap_or_else(|| std::env::consts::ARCH.to_string())
 }
 
 fn kernel_version() -> String {
